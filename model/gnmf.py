@@ -11,7 +11,7 @@ https://github.com/hozumiyu/TopologicalNMF-scRNAseq
 
 
 import numpy as np
-from typing import Tuple
+from typing import Optional, Tuple
 
 
 class GNMF:
@@ -63,11 +63,26 @@ class GNMF:
         float
             Total loss value.
         """
-        recon_loss = np.sum((self.X - W @ H) ** 2)  # Reconstruction error
-        geom_loss = self.l * np.sum((H @ self.L) * H)  # Graph Laplacian regularization
-        return recon_loss + geom_loss
+        loss, _ = self._compute_loss_and_product(W, H)
+        return loss
 
-    def updateW(self, W: np.ndarray, H: np.ndarray) -> np.ndarray:
+    def _compute_loss_and_product(
+        self,
+        W: np.ndarray,
+        H: np.ndarray,
+    ) -> Tuple[float, np.ndarray]:
+        """Compute the loss and retain ``W @ H`` for the next W update."""
+        reconstruction_product = W @ H
+        recon_loss = np.sum((self.X - reconstruction_product) ** 2)
+        geom_loss = self.l * np.sum((H @ self.L) * H)
+        return recon_loss + geom_loss, reconstruction_product
+
+    def updateW(
+        self,
+        W: np.ndarray,
+        H: np.ndarray,
+        reconstruction_product: Optional[np.ndarray] = None,
+    ) -> np.ndarray:
         """
         Update basis matrix W using multiplicative update rule.
 
@@ -81,7 +96,9 @@ class GNMF:
         np.ndarray
             Updated W.
         """
-        return W * ((self.X @ H.T) / (W @ H @ H.T + 1e-9))
+        if reconstruction_product is None:
+            reconstruction_product = W @ H
+        return W * ((self.X @ H.T) / (reconstruction_product @ H.T + 1e-9))
 
     def updateH(self, W: np.ndarray, H: np.ndarray) -> np.ndarray:
         """
@@ -97,11 +114,17 @@ class GNMF:
         np.ndarray
             Updated H.
         """
+        WtW = W.T @ W
         numerator = W.T @ self.X + self.l * H @ self.A
-        denominator = W.T @ W @ H + self.l * H @ self.D + 1e-9
+        denominator = WtW @ H + (self.l * H) * self.degree[None, :] + 1e-9
         return H * numerator / denominator
 
-    def multiplicative_update(self, W: np.ndarray, H: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    def multiplicative_update(
+        self,
+        W: np.ndarray,
+        H: np.ndarray,
+        reconstruction_product: np.ndarray = None,
+    ) -> Tuple[np.ndarray, np.ndarray]:
         """
         Perform one multiplicative update for both W and H, then normalize W.
 
@@ -115,7 +138,7 @@ class GNMF:
         Tuple[np.ndarray, np.ndarray]
             Updated W and H.
         """
-        W = self.updateW(W, H)
+        W = self.updateW(W, H, reconstruction_product)
         H = self.updateH(W, H)
 
         # Normalize columns of W to unit norm and scale H accordingly
@@ -148,7 +171,7 @@ class GNMF:
         A : np.ndarray
             Adjacency matrix.
         D : np.ndarray
-            Degree matrix.
+            Degree matrix or its diagonal vector.
         L : np.ndarray
             Laplacian matrix.
 
@@ -163,17 +186,17 @@ class GNMF:
         """
         self.X = X
         self.A = A
-        self.D = D
+        self.degree = D if D.ndim == 1 else np.diag(D)
         self.L = L
 
         iteration = 0
         loss_prev = 1e9
-        curr_loss = self.compute_loss(W, H)
+        curr_loss, reconstruction_product = self._compute_loss_and_product(W, H)
 
         while iteration < self.max_iter and np.abs(loss_prev - curr_loss) / loss_prev > self.tol:
             loss_prev = curr_loss
-            W, H = self.multiplicative_update(W, H)
-            curr_loss = self.compute_loss(W, H)
+            W, H = self.multiplicative_update(W, H, reconstruction_product)
+            curr_loss, reconstruction_product = self._compute_loss_and_product(W, H)
             iteration += 1
 
         if iteration == self.max_iter:

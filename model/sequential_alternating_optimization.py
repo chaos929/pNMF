@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from typing import List, Tuple
 import numpy as np
 
@@ -12,9 +13,9 @@ def sequential_alternating_optimization(
     lambda_1: float,
     lambda_2: float,
     lambda_3: float,
-    A: List[np.ndarray],
-    D: List[np.ndarray],
-    L: List[np.ndarray]
+    A: Sequence[np.ndarray],
+    D: Sequence[np.ndarray],
+    L: Sequence[np.ndarray]
 ) -> Tuple[List[np.ndarray], List[np.ndarray], List[float]]:
     """
     Perform sequential alternating optimization across multiple scales
@@ -58,6 +59,11 @@ def sequential_alternating_optimization(
     T = len(H_matrices)  # Total number of scales
 
     for t in range(T):
+        if hasattr(D, 'degree_vector'):
+            D_t = D.degree_vector(t)
+        else:
+            D_t = D[t]
+
         # Determine the correct pNMF hyperparameters depending on the scale
         if t == 0:
             # First scale: only H_after matters (next scale's H)
@@ -68,8 +74,8 @@ def sequential_alternating_optimization(
                 H_matrices[t],
                 H_before=H_matrices[t],      # No previous scale
                 H_after=H_matrices[t + 1],   # Next scale
-                A=A[t],
-                D=D[t],
+                A=None,
+                D=D_t,
                 L=L[t]
             )
         elif t == T - 1:
@@ -81,8 +87,8 @@ def sequential_alternating_optimization(
                 H_matrices[t],
                 H_before=H_matrices[t - 1],  # Previous scale
                 H_after=H_matrices[t],        # No next scale
-                A=A[t],
-                D=D[t],
+                A=None,
+                D=D_t,
                 L=L[t]
             )
         else:
@@ -94,8 +100,8 @@ def sequential_alternating_optimization(
                 H_matrices[t],
                 H_before=H_matrices[t - 1],
                 H_after=H_matrices[t + 1],
-                A=A[t],
-                D=D[t],
+                A=None,
+                D=D_t,
                 L=L[t]
             )
 

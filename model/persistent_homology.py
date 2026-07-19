@@ -133,4 +133,9 @@ class Persistent_Homology_Calculation:
             # Store the persistence pair (sorted)
             persistence_pairs.append((min(u, v), max(u, v)))
 
+            # A connected graph on n vertices has exactly n - 1 successful
+            # merges. Remaining edges cannot add persistence pairs.
+            if len(persistence_pairs) == n_vertices - 1:
+                break
+
         return np.array(persistence_pairs, dtype=int)
