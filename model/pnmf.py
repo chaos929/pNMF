@@ -1,4 +1,4 @@
-from typing import Tuple
+from typing import Optional, Tuple
 import numpy as np
 
 
@@ -51,7 +51,24 @@ class pNMF:
         rg_loss : float
             Loss without the scale smoothness/anchoring terms.
         """
-        recon_loss = np.sum((self.X - W @ H) ** 2)
+        loss, rg_loss, _ = self._compute_loss_and_product(W, H)
+        return loss, rg_loss
+
+    def _compute_loss_and_product(
+        self,
+        W: np.ndarray,
+        H: np.ndarray,
+    ) -> Tuple[float, float, np.ndarray]:
+        """Compute the loss and retain ``W @ H`` for the next W update.
+
+        The reference implementation computes ``W @ H`` while evaluating the
+        loss, then recomputes the same product at the beginning of the next
+        iteration. Returning that exact array avoids the duplicate matrix
+        multiplication without changing its evaluation order.
+        """
+        reconstruction_product = W @ H
+
+        recon_loss = np.sum((self.X - reconstruction_product) ** 2)
         geom_loss = self.l1 * np.sum((H @ self.L) * H)
         scale_smooth_loss = self.alpha * np.sum((H - self.H_before) ** 2) + \
                             self.beta * np.sum((H - self.H_after) ** 2)
@@ -59,9 +76,14 @@ class pNMF:
 
         loss = recon_loss + geom_loss + scale_smooth_loss + scale_anchor_loss
         rg_loss = recon_loss + geom_loss
-        return loss, rg_loss
+        return loss, rg_loss, reconstruction_product
 
-    def updateW(self, W: np.ndarray, H: np.ndarray) -> np.ndarray:
+    def updateW(
+        self,
+        W: np.ndarray,
+        H: np.ndarray,
+        reconstruction_product: Optional[np.ndarray] = None,
+    ) -> np.ndarray:
         """
         Update the basis matrix W using multiplicative gradient-style updates.
 
@@ -77,13 +99,20 @@ class pNMF:
         W : np.ndarray
             Updated basis matrix.
         """
-        grad_W = -self.X @ H.T + W @ H @ H.T
+        if reconstruction_product is None:
+            reconstruction_product = W @ H
+
+        grad_W = -self.X @ H.T + reconstruction_product @ H.T
         # Prevent negative updates that might produce negative W
         W_safe = np.where(grad_W >= 0, W, np.maximum(W, 1e-9))
         W = W - (W_safe / (W_safe @ H @ H.T + 1e-9)) * grad_W
         return W
 
-    def updateH(self, W: np.ndarray, H: np.ndarray) -> np.ndarray:
+    def updateH(
+        self,
+        W: np.ndarray,
+        H: np.ndarray,
+    ) -> np.ndarray:
         """
         Update the coefficient matrix H using multiplicative gradient-style updates.
 
@@ -99,17 +128,24 @@ class pNMF:
         H : np.ndarray
             Updated coefficient matrix.
         """
-        grad_H = - W.T @ self.X + W.T @ W @ H + self.l1 * H @ self.L + \
+        WtW = W.T @ W
+        grad_H = - W.T @ self.X + WtW @ H + self.l1 * H @ self.L + \
                  self.alpha * (H - self.H_before) + self.beta * (H - self.H_after) + \
                  self.l3 * H
         # Prevent negative updates that might produce negative H
         H_safe = np.where(grad_H >= 0, H, np.maximum(H, 1e-9))
-        denominator = W.T @ W @ H_safe + self.l1 * H_safe @ self.D + \
+        denominator = WtW @ H_safe + \
+                      (self.l1 * H_safe) * self.degree[None, :] + \
                       (self.alpha + self.beta + self.l3) * H_safe + 1e-9
         H = H - (H_safe / denominator) * grad_H
         return H
 
-    def multiplicative_update(self, W: np.ndarray, H: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    def multiplicative_update(
+        self,
+        W: np.ndarray,
+        H: np.ndarray,
+        reconstruction_product: Optional[np.ndarray] = None,
+    ) -> Tuple[np.ndarray, np.ndarray]:
         """
         Perform multiplicative updates for both W and H, including column normalization of W.
 
@@ -127,7 +163,7 @@ class pNMF:
         H : np.ndarray
             Updated coefficient matrix.
         """
-        W = self.updateW(W, H)
+        W = self.updateW(W, H, reconstruction_product)
         H = self.updateH(W, H)
 
         # Normalize columns of W to unit norm and scale H accordingly
@@ -154,10 +190,11 @@ class pNMF:
             Coefficient matrix from previous scale.
         H_after : np.ndarray
             Coefficient matrix from next scale.
-        A : np.ndarray
-            Adjacency matrix for this scale.
+        A : np.ndarray, optional
+            Adjacency matrix for this scale. It is retained for API
+            compatibility but is not used by the pNMF update equations.
         D : np.ndarray
-            Degree matrix for this scale.
+            Degree matrix for this scale or its diagonal vector.
         L : np.ndarray
             Laplacian matrix for this scale.
 
@@ -172,19 +209,25 @@ class pNMF:
         """
         self.X = X
         self.A = A
-        self.D = D
+        self.degree = D if D.ndim == 1 else np.diag(D)
         self.L = L
         self.H_before = H_before
         self.H_after = H_after
 
         iteration = 0
         loss_prev = 1e9
-        curr_loss, rg_loss = self.compute_loss(W, H)
+        curr_loss, rg_loss, reconstruction_product = \
+            self._compute_loss_and_product(W, H)
 
         while iteration < self.max_iter and np.abs(loss_prev - curr_loss) / loss_prev > self.tol:
             loss_prev = curr_loss
-            W, H = self.multiplicative_update(W, H)
-            curr_loss, rg_loss = self.compute_loss(W, H)
+            W, H = self.multiplicative_update(
+                W,
+                H,
+                reconstruction_product,
+            )
+            curr_loss, rg_loss, reconstruction_product = \
+                self._compute_loss_and_product(W, H)
             iteration += 1
 
         if iteration == self.max_iter:

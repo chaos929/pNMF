@@ -1,0 +1,12 @@
+{
+  "file_name": "pNMF.mat",
+  "file_size_bytes": 128702528,
+  "file_sha256": "9cdc745d04a2f1bcd9667b0d722150974f30d93d6715cea0bf88e4aa7c52fd96",
+  "matlab_variable": "pNMF",
+  "shape": [758, 28, 758],
+  "dtype": "float64",
+  "all_finite": true,
+  "all_nonnegative": true,
+  "array_c_order_sha256": "16b8754821587bd5d10173b1e7dd7033eb12ae8766d0fe6a5b92d6e0d83e356d",
+  "reference_commit": "648db4a7df4a9d95a96800e0e6d5479760a04c4b"
+}
